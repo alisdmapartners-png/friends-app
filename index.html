@@ -16,6 +16,13 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--cream);color:var(--brown);font:500 15px/1.4 Onest,system-ui,sans-serif;overscroll-behavior:none}
 body{min-height:100vh;padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+/* Inside Click SuperApp there is no Telegram main/back button: the app draws its own */
+body.click{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+#ckMain{position:fixed;left:0;right:0;bottom:0;z-index:30;display:none;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(rgba(243,230,211,0),var(--cream) 30%)}
+#ckMain button{display:block;width:100%;max-width:528px;margin:0 auto;padding:16px;border-radius:16px;background:var(--brown);color:var(--cream);font:800 16px Nunito}
+#ckMain button[disabled]{opacity:.6}
+#ckBack{position:fixed;left:12px;top:calc(10px + env(safe-area-inset-top));z-index:30;display:none;width:40px;height:40px;border-radius:50%;background:var(--paper);box-shadow:0 2px 10px rgba(60,36,24,.15);font:800 20px Nunito}
+body.click .wrap{padding-top:58px}
 h1,h2,h3,.nun{font-family:Nunito,system-ui,sans-serif;letter-spacing:-.01em;margin:0}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .wrap{max-width:560px;margin:0 auto;padding:16px}
@@ -233,7 +240,43 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 <script>
 const API = "https://ohuimaecxllehyqfibmg.supabase.co/functions/v1/friends-app";
 const BOT = "https://t.me/friendscofe_bot";
-const tg = window.Telegram?.WebApp;
+// Opened from Click SuperApp (the friends-click function hands over the Click session in the URL fragment)
+const CLICK = new URLSearchParams(location.search).has("click");
+const CLICK_SESSION = (() => {
+  if (!CLICK) return "";
+  const h = new URLSearchParams(location.hash.slice(1)).get("cs") || "";
+  try { if (h) sessionStorage.setItem("cs", h); return h || sessionStorage.getItem("cs") || ""; } catch { return h; }
+})();
+if (CLICK && location.hash) history.replaceState(null, "", location.pathname + location.search);
+// A small stand-in for the Telegram Mini App API, so the same app runs inside Click
+function clickShim() {
+  document.body.classList.add("click");
+  document.body.insertAdjacentHTML("beforeend", `<div id="ckMain"><button></button></div><button id="ckBack" aria-label="back">‹</button>`);
+  const mb = document.querySelector("#ckMain"), btn = mb.querySelector("button"), bb = document.querySelector("#ckBack");
+  let mh = [], bh = [];
+  btn.addEventListener("click", () => mh.forEach((f) => f()));
+  bb.addEventListener("click", () => bh.forEach((f) => f()));
+  const store = { getItem: (k, cb) => { let v = ""; try { v = localStorage.getItem("ck_" + k) || ""; } catch {} cb(null, v); }, setItem: (k, v) => { try { localStorage.setItem("ck_" + k, v); } catch {} } };
+  const sdk = () => window.ClickSDK;
+  return {
+    platform: "click", initData: "", initDataUnsafe: {},
+    MainButton: {
+      setParams: (p) => { if (p.text != null) btn.textContent = p.text; if (p.is_active != null) btn.disabled = !p.is_active; if (p.is_visible != null) mb.style.display = p.is_visible ? "block" : "none"; },
+      onClick: (f) => mh.push(f), offClick: (f) => { mh = mh.filter((x) => x !== f); },
+      show: () => { mb.style.display = "block"; }, hide: () => { mb.style.display = "none"; },
+      showProgress: () => { btn.disabled = true; }, hideProgress: () => { btn.disabled = false; },
+    },
+    BackButton: { show: () => { bb.style.display = "block"; }, hide: () => { bb.style.display = "none"; }, onClick: (f) => bh.push(f) },
+    CloudStorage: store,
+    HapticFeedback: { impactOccurred() {}, notificationOccurred() {}, selectionChanged() {} },
+    openLink: (u) => { location.href = u; }, openTelegramLink: (u) => { location.href = u; },
+    ready: () => { try { sdk()?.init().then(() => sdk().ready()).catch(() => {}); } catch {} },
+    close: () => { try { sdk()?.close(); } catch {} },
+    expand() {}, setHeaderColor() {}, setBackgroundColor() {}, setBottomBarColor() {}, onEvent() {}, enableClosingConfirmation() {}, disableClosingConfirmation() {},
+  };
+}
+if (CLICK) { const sc = document.createElement("script"); sc.src = "https://s3.click.uz/click-one-backend/miniapp-sdk.js"; document.head.appendChild(sc); }
+const tg = CLICK ? clickShim() : window.Telegram?.WebApp;
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 
@@ -297,7 +340,8 @@ Object.assign(W.en.err, { too_many_items: "Too many items", no_reward: "The gift
 Object.assign(CATN, { food: { ru: "Еда", uz: "Taomlar", en: "Food" }, bakery: { ru: "Выпечка", uz: "Pishiriqlar", en: "Bakery" }, fav: { ru: "♥ Избранное", uz: "♥ Sevimlilar", en: "♥ Favourites" } });
 
 /* ---------- state ---------- */
-let D = null, L = "ru", cafe = null, cart = [], slot = null, pay = null, stack = ["home"], poll = null, slotsCache = [];
+let D = null, L = (CLICK && ["uz", "ru", "en"].includes(new URLSearchParams(location.search).get("lang"))) ? new URLSearchParams(location.search).get("lang") : "ru", cafe = null, cart = [], slot = null, pay = null, stack = ["home"], poll = null, slotsCache = [];
+if (CLICK) { W.ru.err.unauthorized = "Сессия Click истекла. Закройте Friends и откройте снова."; W.uz.err.unauthorized = "Click sessiyasi tugadi. Friendsni yoping va qayta oching."; W.en.err.unauthorized = "Your Click session has expired. Close Friends and open it again."; }
 const t = () => W[L];
 const nm = (it) => L === "uz" ? it.name_uz : L === "en" ? (it.name_en || it.name_ru) : it.name_ru;
 const ds = (it) => (L === "uz" ? it.desc_uz : L === "en" ? it.desc_en : it.desc_ru) || "";
@@ -342,7 +386,7 @@ function toast(msg) { const el = $("#toast"); el.textContent = msg; el.classList
 
 async function api(action, extra = {}) {
   try {
-    const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, initData: tg?.initData || "", ...extra }) });
+    const r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, initData: CLICK ? "" : tg?.initData || "", clickSession: CLICK_SESSION || undefined, lang: CLICK ? L : undefined, ...extra }) });
     return await r.json();
   } catch { return { error: "net" }; }
 }
@@ -463,7 +507,7 @@ function renderHome() {
   $("#tiles").innerHTML = (rep ? `<button class="tile re" id="tRepeat"><span class="ic">🔁</span><div><b>${t().repeat}</b><small>${rep.items.map((x) => { const it = D.menu.find((m) => m.cafe === rep.cafe && m.id === x.id); return `${x.qty > 1 ? x.qty + "× " : ""}${nm(it).replace("★ ", "")}${x.size ? " " + x.size : ""}`; }).join(", ")}</small></div></button>` : "") + `
     <button class="tile big" id="tOrder"><div><b>${t().order}</b><small>${t().orderSub}</small></div><span class="ic">☕</span></button>
     <button class="tile" id="tMenu"><span class="ic">📋</span><div><b>${t().menu}</b><small>${t().menuSub}</small></div></button>
-    <button class="tile" id="tBot"><span class="ic">👤</span><div><b>${t().bot}</b><small>${t().botSub}</small></div></button>`;
+    ${CLICK ? "" : `<button class="tile" id="tBot"><span class="ic">👤</span><div><b>${t().bot}</b><small>${t().botSub}</small></div></button>`}`;
 }
 // the last order, keeping only what's on the menu (and in stock) now
 function repeatable() {
@@ -741,7 +785,9 @@ document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.
   const r = await refresh();
   $("#loading").remove();
   if (!r || r.error) {
-    document.querySelector(".wrap").insertAdjacentHTML("beforeend", `<div class="empty"><div style="font-size:44px">☕</div><p>${(W[L].err[r?.error] || W[L].err.server)}</p><a class="btn fallbtn" href="${BOT}">@friendscofe_bot</a></div>`);
+    const CKMSG = { ru: "Сессия Click истекла. Закройте Friends и откройте снова.", uz: "Click sessiyasi tugadi. Friendsni yoping va qayta oching.", en: "Your Click session has expired. Close Friends and open it again." };
+    const msg = CLICK && r?.error === "unauthorized" ? CKMSG[L] : (W[L].err[r?.error] || W[L].err.server);
+    document.querySelector(".wrap").insertAdjacentHTML("beforeend", `<div class="empty"><div style="font-size:44px">☕</div><p>${msg}</p>${CLICK ? "" : `<a class="btn fallbtn" href="${BOT}">@friendscofe_bot</a>`}</div>`);
     return;
   }
   L = D.lang; document.documentElement.lang = L;
